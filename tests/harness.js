@@ -1,10 +1,10 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sample, START, PRIMARY, SECONDARY } from '../operator/example.js';
+import { sample, START, PRIMARY, SECONDARY, TERTIARY } from '../operator/example.js';
 import { initialize, workspace } from '../operator/workspace.js';
 
-export { sample, START, PRIMARY, SECONDARY };
+export { sample, START, PRIMARY, SECONDARY, TERTIARY };
 
 export function work(t) {
   const model = sample();

@@ -2,6 +2,7 @@ import { evaluate, windowBounds } from '../gate/review.js';
 import { staticFindings } from '../gate/authorize.js';
 import { check, digest, hex, id, parse, shape, stable, time } from '../lib/format.js';
 import { policy } from '../lib/policy.js';
+import { enforceReleaseGate } from './remediation.js';
 import { freezeInputs, retake, select } from './records.js';
 import { state } from './store.js';
 import { event } from './timeline.js';
@@ -122,11 +123,15 @@ export function approve(q, authority, context, raw, at) {
   const latest = currentResult(q, authority, context, windowBounds(proof.report.window.from, proof.report.window.through, at));
   check(latest.digest === raw.review, 'stale-review', 'Evidence changed after review');
   check(!latest.report.blockers.length, 'review-blocked', 'Review has unresolved issues');
+  // Remediations attached to this exact candidate generation must be closed.
+  // Historical closures for older policies never satisfy a new release on their own.
+  const gate = enforceReleaseGate(q, context.staged);
   q.run('INSERT INTO releases(review,before,after,operator,approved) VALUES (?,?,?,?,?)',
     raw.review, expected, context.staged, operator, at);
   q.run('UPDATE workspace SET active=staged, staged=NULL, stage_at=NULL WHERE id=1');
-  event(q, at, 'approved', raw.review, { before: expected, after: context.staged, operator });
-  return { review: raw.review, active: context.staged, duplicate: false };
+  event(q, at, 'approved', raw.review, { before: expected, after: context.staged, operator,
+    remediations: gate.closed.map(item => item.id) });
+  return { review: raw.review, active: context.staged, duplicate: false, remediationGate: gate };
 }
 
 export function dashboard(q) {
@@ -137,5 +142,8 @@ export function dashboard(q) {
     batches: q.get('SELECT count(*) AS count FROM batches').count,
     reviews: q.get('SELECT count(*) AS count FROM reviews').count,
     releases: q.get('SELECT count(*) AS count FROM releases').count,
+    remediations: q.get('SELECT count(*) AS count FROM remediations').count,
+    openRemediations: q.get("SELECT count(*) AS count FROM remediations WHERE status='open'").count,
+    rejectedClosures: q.get('SELECT count(*) AS count FROM remediation_attempts WHERE accepted=0').count,
   };
 }

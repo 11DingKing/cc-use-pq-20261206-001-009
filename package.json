@@ -9,6 +9,7 @@
     "start": "node operator/main.js",
     "test": "node --test tests/*.test.js",
     "build": "node operator/build.js",
-    "acceptance": "node operator/acceptance.js"
+    "acceptance": "node operator/acceptance.js",
+    "remediation": "node operator/remediation-acceptance.js"
   }
 }

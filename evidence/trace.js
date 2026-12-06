@@ -39,16 +39,35 @@ function hop(raw) {
   return record;
 }
 
+// A retry follows a terminal failure receipt (rejection/timeout) and re-attempts
+// the same destination. A redirect instead follows the peer-provided next target.
+export function isRetryContinuation(preceding, current) {
+  return ['rejected', 'timeout'].includes(preceding.response?.result) &&
+    sameDestination(preceding.target, current.target);
+}
+
 export function trace(raw) {
   const hops = required(bounded(raw, 8, 'exchange trace'), 'exchange trace').map(hop);
   for (let index = 1; index < hops.length; index++) {
     const preceding = hops[index - 1];
     const current = hops[index];
-    check(preceding.response?.result === 'redirect' && sameDestination(preceding.response.next, current.target),
-      'trace-continuity', 'Followed request is not the immediately preceding redirect target');
+    const redirected = preceding.response?.result === 'redirect' &&
+      sameDestination(preceding.response.next, current.target);
+    check(redirected || isRetryContinuation(preceding, current),
+      'trace-continuity', 'Followed request is not a redirect target or a same-destination retry');
     check(preceding.elapsedMs <= current.elapsedMs, 'trace-time', 'Hop times must be nondecreasing');
   }
   return hops;
+}
+
+// A genuine retry exercise has a failure receipt followed by a fresh attempt at
+// the same destination. Routine single-hop requests never qualify.
+export function retryChain(hops) {
+  const retryHop = hops.findIndex((hop, index) =>
+    index > 0 && isRetryContinuation(hops[index - 1], hop));
+  if (retryHop < 0) return null;
+  return { retryHop, failedHop: retryHop - 1,
+    retried: hops[retryHop], failureReceipt: hops[retryHop - 1].response.result };
 }
 
 export function hasTransmission(hops) {

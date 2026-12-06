@@ -54,6 +54,11 @@ const operations = {
   journal: { optional: ['after', 'limit'], run: (api, a) =>
     api.timeline(numeric(a.after ?? '0', 'after'), numeric(a.limit ?? '32', 'limit')) },
   verify: { optional: ['head'], run: (api, a) => api.verifyJournal(a.head ?? null) },
+  'open-remediation': { required: ['input'], run: (api, a) => api.openRemediation(readDocument(a.input)) },
+  'close-remediation': { required: ['input'], run: (api, a) => api.requestClosure(readDocument(a.input)) },
+  remediation: { required: ['id'], run: (api, a) => api.remediation(a.id) },
+  remediations: { optional: ['candidate'], run: (api, a) => api.remediations(a.candidate ?? null) },
+  readiness: { required: ['candidate'], run: (api, a) => api.readiness(a.candidate) },
 };
 
 function argumentsFor(rest, required, optional = []) {
@@ -67,6 +72,8 @@ function help() {
   return `Usage: node operator/main.js <command> [options]\n` +
     '  init --db FILE --registry FILE --baseline FILE\n' +
     '  verify-package --input FILE --anchors FILE\n' +
+    '  open-remediation --input FILE | close-remediation --input FILE\n' +
+    '  remediation --id ID | remediations [--candidate DIGEST] | readiness --candidate DIGEST\n' +
     `  ${Object.keys(operations).join(', ')} use --db FILE\n`;
 }
 

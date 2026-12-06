@@ -1,6 +1,6 @@
 import { minimumTls, sameDestination } from '../lib/endpoint.js';
 import { compare } from '../lib/format.js';
-import { hasTransmission, terminalState } from '../evidence/trace.js';
+import { hasTransmission, retryChain, terminalState } from '../evidence/trace.js';
 
 function result(code, details = []) {
   return { code, details: details.slice().sort(compare) };
@@ -61,8 +61,12 @@ export function judge(authority, route, rule, observed) {
   }
   const terminal = terminalState(observed.hops);
   if (findings.length) return { outcome: 'violation', terminal, findings };
-  if (terminal !== 'accepted' || observed.hops.length !== 1) {
-    return { outcome: 'unconfirmed', terminal, findings, exposed: hasTransmission(observed.hops) };
-  }
-  return { outcome: 'confirmed', terminal, findings };
+  // A clean single request, or a clean retry chain whose final re-attempt is
+  // accepted at the registered destination, both count as confirmed delivery.
+  const chain = retryChain(observed.hops);
+  const confirmedSingle = terminal === 'accepted' && observed.hops.length === 1;
+  const confirmedRetry = chain !== null && terminal === 'accepted' &&
+    observed.hops.at(-1).state === 'transmitted';
+  if (confirmedSingle || confirmedRetry) return { outcome: 'confirmed', terminal, findings };
+  return { outcome: 'unconfirmed', terminal, findings, exposed: hasTransmission(observed.hops) };
 }

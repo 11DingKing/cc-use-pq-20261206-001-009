@@ -7,7 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { stable } from '../lib/format.js';
 import { initialize, workspace } from '../operator/workspace.js';
-import { cleanReview, PRIMARY, SECONDARY, sample, work } from './harness.js';
+import { cleanReview, PRIMARY, SECONDARY, TERTIARY, sample, work } from './harness.js';
 
 const CLI = fileURLToPath(new URL('../operator/main.js', import.meta.url));
 
@@ -200,4 +200,79 @@ test('an unknown baseline database or a policy that breaks its charter is reject
   assert.throws(() => initialize(join(scene.root, 'invalid-baseline.db'), scene.model.directory, unsafe, scene.clock), { code: 'baseline' });
   assert.equal(scene.api.status().active, scene.identity.active);
   assert.equal(scene.api.verifyJournal().events, 1);
+});
+
+test('remediation commands are operable end to end through the CLI', t => {
+  const scene = work(t);
+  const { root } = scene;
+  const model = sample(Date.now());
+  const doc = (name, value) => {
+    const path = join(root, name);
+    writeFileSync(path, stable(value) + '\n');
+    return path;
+  };
+  const db = join(root, 'cli-remedy.db');
+  const reg = doc('remedy-directory.json', model.directory);
+  const base = doc('remedy-baseline.json', model.baseline);
+  assert.equal(tool(['init', '--db', db, '--registry', reg, '--baseline', base]).status, 0);
+  // Stage first, then place every capture a few ms after the real staging time.
+  // Offsets stay tiny and there are no sleeps, so issuedAt never overtakes wall clock.
+  const flawed = model.candidate('cli-flawed', [TERTIARY, { enabled: true }]);
+  const flawedStage = tool(['stage', '--db', db, '--input', doc('cli-flawed.json', flawed)]);
+  assert.equal(flawedStage.status, 0);
+  const base0 = flawedStage.data.stagedAt;
+  // Captures sit at staging time; wall-clock issuance then clears the short retry
+  // elapsed window without ever future-dating the signed packet.
+  const witness = model.retryItem('cli-witness', TERTIARY, 'retry', base0,
+    { retryFields: [], firstElapsed: 1, retryElapsed: 2 });
+  const witnessPacket = model.packet('cli-witness-packet', flawed, Date.now(), [witness]);
+  const admitted = tool(['import', '--db', db, '--input', doc('cli-witness.json', witnessPacket)]);
+  assert.equal(admitted.status, 0);
+  const review = tool(['review', '--db', db, '--input',
+    doc('cli-window.json', { from: base0 - 1000, through: Date.now() })]);
+  assert.equal(review.status, 0);
+  assert.ok(review.data.report.blockers.includes(TERTIARY));
+  const fixed = model.candidate('cli-fixed',
+    [TERTIARY, { enabled: true, fields: ['case-reference', 'document-type'] }]);
+  const staged = tool(['stage', '--db', db, '--input', doc('cli-fixed.json', fixed)]);
+  assert.equal(staged.status, 0);
+  const fixedBase = staged.data.stagedAt;
+  const openInput = {
+    id: 'cli-remedy', review: review.data.digest, route: TERTIARY, scenario: 'retry',
+    witness: { batch: admitted.data.digest, exchange: 'cli-witness' },
+    candidatePolicy: staged.data.digest, revisitRule: 'dependency-changed',
+  };
+  const opened = tool(['open-remediation', '--db', db, '--input', doc('cli-open.json', openInput)]);
+  assert.equal(opened.status, 0);
+  assert.equal(opened.data.status, 'open');
+  // A routine record cannot satisfy the retry remediation.
+  const routine = model.item('cli-routine', TERTIARY, 'routine', fixedBase);
+  const routinePacket = tool(['import', '--db', db, '--input',
+    doc('cli-routine-packet.json', model.packet('cli-routine-packet', fixed, Date.now(), [routine]))]);
+  const rejected = tool(['close-remediation', '--db', db, '--input', doc('cli-close-bad.json', {
+    id: 'cli-remedy', attempt: 'routine', candidatePolicy: staged.data.digest, operator: 'lead',
+    evidence: { batch: routinePacket.data.digest, exchange: 'cli-routine' },
+  })]);
+  assert.equal(rejected.status, 0);
+  assert.equal(rejected.data.accepted, false);
+  assert.ok(rejected.data.unmet.includes('retry-condition-replayed'));
+  // The genuine retry retest closes it.
+  const retest = model.retryItem('cli-retest', TERTIARY, 'retry', fixedBase,
+    { firstElapsed: 1, retryElapsed: 2 });
+  const retestPacket = tool(['import', '--db', db, '--input',
+    doc('cli-retest-packet.json', model.packet('cli-retest-packet', fixed, Date.now(), [retest]))]);
+  const closed = tool(['close-remediation', '--db', db, '--input', doc('cli-close-good.json', {
+    id: 'cli-remedy', attempt: 'retest', candidatePolicy: staged.data.digest, operator: 'lead',
+    evidence: { batch: retestPacket.data.digest, exchange: 'cli-retest' },
+  })]);
+  assert.equal(closed.status, 0);
+  assert.equal(closed.data.accepted, true);
+  const detail = tool(['remediation', '--db', db, '--id', 'cli-remedy']);
+  assert.equal(detail.data.ticket.status, 'closed');
+  assert.equal(detail.data.attempts.length, 2);
+  const listed = tool(['remediations', '--db', db, '--candidate', staged.data.digest]);
+  assert.equal(listed.data[0].id, 'cli-remedy');
+  const ready = tool(['readiness', '--db', db, '--candidate', staged.data.digest]);
+  assert.equal(ready.data.releaseBlocked, false);
+  assert.equal(ready.data.rejectedAttempts, 1);
 });

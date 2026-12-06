@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { check, time } from '../lib/format.js';
 
 const APP = 0x45475231;
-const SCHEMA = 1;
+const SCHEMA = 2;
 const schema = `
 CREATE TABLE policies (
   id TEXT PRIMARY KEY,
@@ -72,6 +72,23 @@ CREATE TABLE journal (
   extra TEXT NOT NULL,
   previous TEXT NOT NULL,
   digest TEXT NOT NULL UNIQUE
+) STRICT;
+CREATE TABLE remediations (
+  id TEXT PRIMARY KEY,
+  digest TEXT NOT NULL UNIQUE,
+  candidate_policy TEXT NOT NULL REFERENCES policies(digest),
+  opened_at INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
+  record_json TEXT NOT NULL
+) STRICT;
+CREATE INDEX remediation_candidates ON remediations(candidate_policy, status);
+CREATE TABLE remediation_attempts (
+  remediation TEXT NOT NULL REFERENCES remediations(id),
+  attempt TEXT NOT NULL,
+  decided INTEGER NOT NULL,
+  accepted INTEGER NOT NULL,
+  record_json TEXT NOT NULL,
+  PRIMARY KEY (remediation, attempt)
 ) STRICT;
 `;
 

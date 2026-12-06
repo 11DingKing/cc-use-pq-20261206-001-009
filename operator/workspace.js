@@ -1,13 +1,17 @@
 import { planPreview, routeExplanation } from '../gate/inspection.js';
 import { contrast } from '../gate/compare.js';
+import { registerPacketLoader } from '../gate/remediation.js';
 import { check, hex, parse } from '../lib/format.js';
 import { registry } from '../lib/register.js';
 import { approve, dashboard, historical, loadPolicy, review, seed, stage } from '../ledger/control.js';
 import { admit, loadBatch } from '../ledger/records.js';
+import { describeRemediation, listRemediations, openRemediation, readiness, requestClosure } from '../ledger/remediation.js';
 import { newStore, openStore, state } from '../ledger/store.js';
 import { timeline } from '../ledger/timeline.js';
 import { inspectIntegrity } from '../ledger/integrity.js';
 import { traceScope } from '../evidence/trace.js';
+
+registerPacketLoader(loadBatch);
 
 export function initialize(file, rawAuthority, baseline, clock = Date.now) {
   const auth = registry(rawAuthority);
@@ -89,6 +93,18 @@ export function workspace(file, clock = Date.now) {
     }),
     timeline: (after = 0, limit = 32) => db.read(q => timeline(q, after, limit)),
     verifyJournal: (anchor = null) => db.read(q => inspectIntegrity(q, authority, anchor)),
+    openRemediation(raw) {
+      const now = clock();
+      return db.write(now, (q, context) => openRemediation(q, authority, context, raw, now));
+    },
+    requestClosure(raw) {
+      const now = clock();
+      return db.write(now, (q, context) => requestClosure(q, authority, context, raw, now));
+    },
+    remediation: reference => db.read(q => describeRemediation(q, reference)),
+    remediations: (candidate = null) => db.read(q =>
+      listRemediations(q, candidate === null ? null : hex(candidate, 'candidate policy'))),
+    readiness: candidate => db.read(q => readiness(q, hex(candidate, 'candidate policy'))),
     close: () => db.close(),
   });
 }
